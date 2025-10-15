@@ -1,0 +1,1266 @@
+{% extends "layout.html" %}
+{% block title %}{% if g.user.role == 'client' %}내 배터리{% else %}배터리 재고{% endif %} - CBERP{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <!-- Owner Filter at Very Top (Admin/Staff only) -->
+    {% if g.user.role in ['admin', 'staff'] %}
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card bg-primary bg-opacity-10 border-primary">
+                <div class="card-body py-3">
+                    <div class="d-flex align-items-center gap-3">
+                        <label class="mb-0 fw-bold text-primary" style="white-space: nowrap;">
+                            <i class="fas fa-building me-2"></i>소유 업체
+                        </label>
+                        <select class="form-select form-select-lg" id="ownerFilter" onchange="applyOwnerFilter()" style="max-width: 300px;">
+                            <option value="">전체</option>
+                            <option value="0" {% if selected_owner == '0' %}selected{% endif %}>CB Engineering</option>
+                            {% for user in users %}
+                            <option value="{{ user.id }}" {% if selected_owner == user.id|string %}selected{% endif %}>
+                                {{ user.company_name or user.username }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Dashboard Cards at Top -->
+    <div class="row mb-4 d-flex h-100">
+        <!-- Battery Type Analytics -->
+        <div class="col-md-4">
+            <div class="card h-100">
+                <div class="card-body d-flex flex-column">
+                    <h6 class="card-title"><i class="fas fa-battery-half me-2"></i>Type</h6>
+                    <div class="row text-center flex-grow-1">
+                        {% set stored_batteries = batteries|selectattr("status", "eq", "stored")|list %}
+
+                        {% set jr_quantity = stored_batteries|selectattr("battery_type", "eq", "JellyRoll")|sum(attribute='quantity') %}
+                        {% set module_quantity = stored_batteries|selectattr("battery_type", "eq", "Module")|sum(attribute='quantity') %}
+                        {% set cell_quantity = stored_batteries|selectattr("battery_type", "eq", "Cell")|sum(attribute='quantity') %}
+                        {% set jr_weight = stored_batteries|selectattr("battery_type", "eq", "JellyRoll")|sum(attribute='meh_net_weight')|default(0) %}
+                        {% set module_weight = stored_batteries|selectattr("battery_type", "eq", "Module")|sum(attribute='meh_net_weight')|default(0) %}
+                        {% set cell_weight = stored_batteries|selectattr("battery_type", "eq", "Cell")|sum(attribute='meh_net_weight')|default(0) %}
+
+                        <div class="col-4 border-end">
+                            <small class="text-muted">JellyRoll</small>
+                            <div class="fw-bold">{{ "{:,}".format(jr_quantity) }} PLT</div>
+                            <small>{{ "{:,.1f}".format(jr_weight) }}kg</small>
+                        </div>
+                        <div class="col-4 border-end">
+                            <small class="text-muted">Module</small>
+                            <div class="fw-bold">{{ "{:,}".format(module_quantity) }} PLT</div>
+                            <small>{{ "{:,.1f}".format(module_weight) }}kg</small>
+                        </div>
+                        <div class="col-4">
+                            <small class="text-muted">Cell</small>
+                            <div class="fw-bold">{{ "{:,}".format(cell_quantity) }} PLT</div>
+                            <small>{{ "{:,.1f}".format(cell_weight) }}kg</small>
+                        </div>
+
+                        {% set total_quantity = jr_quantity + module_quantity + cell_quantity %}
+                        {% set total_weight = jr_weight + module_weight + cell_weight %}
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top">
+                        <h6 class="mb-0 text-muted">Total</h6>
+                        <div class="fw-bold fs-5 text-success">{{ "{:,}".format(total_quantity) }} PLT ({{ "{:,.1f}".format(total_weight) }}kg)</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Status Analytics -->
+        <div class="col-md-4">
+            <div class="card h-100">
+                <div class="card-body d-flex flex-column">
+                    <h6 class="card-title"><i class="fas fa-chart-bar me-2"></i>PLT</h6>
+                    <div class="row text-center flex-grow-1">
+                        {% set stored_qty = batteries|selectattr("status", "eq", "stored")|sum(attribute='quantity') %}
+                        {% set pending_qty = batteries|selectattr("status", "eq", "pending_shipment")|sum(attribute='quantity') %}
+                        {% set shipped_qty = batteries|selectattr("status", "eq", "shipped")|sum(attribute='quantity') %}
+
+                        <div class="col-4 border-end">
+                            <small class="text-muted">보관중</small>
+                            <div class="fw-bold text-success">{{ "{:,}".format(stored_qty) }} PLT</div>
+                        </div>
+                        <div class="col-4 border-end">
+                            <small class="text-muted">출고 대기</small>
+                            <div class="fw-bold text-warning">{{ "{:,}".format(pending_qty) }} PLT</div>
+                        </div>
+                        <div class="col-4">
+                            <small class="text-muted">출고 완료</small>
+                            <div class="fw-bold text-info">{{ "{:,}".format(shipped_qty) }} PLT</div>
+                        </div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top">
+                        <h6 class="mb-0 text-muted">Total</h6>
+                        <div class="fw-bold fs-5 text-primary">{{ "{:,}".format(stored_qty + pending_qty + shipped_qty) }} PLT</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Storage Costs by Battery Type -->
+        <div class="col-md-4">
+            <div class="card h-100">
+                <div class="card-body d-flex flex-column">
+                    <h6 class="card-title"><i class="fas fa-euro-sign me-2"></i>Storage Fee</h6>
+                    <div class="row text-center flex-grow-1">
+                        {% set stored_batteries = batteries|selectattr("status", "eq", "stored")|list %}
+                        {% set costs = namespace(jellyroll=0, module=0, cell=0) %}
+                        {% for battery in stored_batteries %}
+                            {% if battery.arrival_date %}
+                                {% set days = (current_date - battery.arrival_date).days %}
+                                {% set cost = battery.quantity * days * 1.0 %}
+                                {% if battery.battery_type == 'JellyRoll' %}
+                                    {% set costs.jellyroll = costs.jellyroll + cost %}
+                                {% elif battery.battery_type == 'Module' %}
+                                    {% set costs.module = costs.module + cost %}
+                                {% elif battery.battery_type == 'Cell' %}
+                                    {% set costs.cell = costs.cell + cost %}
+                                {% endif %}
+                            {% endif %}
+                        {% endfor %}
+                        {% set total_cost = costs.jellyroll + costs.module + costs.cell %}
+                        <div class="col-4 border-end">
+                            <small class="text-muted">JellyRoll</small>
+                            <div class="fw-bold text-primary">{{ "{:,.0f}".format(costs.jellyroll) }} EUR</div>
+                        </div>
+                        <div class="col-4 border-end">
+                            <small class="text-muted">Module</small>
+                            <div class="fw-bold text-info">{{ "{:,.0f}".format(costs.module) }} EUR</div>
+                        </div>
+                        <div class="col-4">
+                            <small class="text-muted">Cell</small>
+                            <div class="fw-bold text-warning">{{ "{:,.0f}".format(costs.cell) }} EUR</div>
+                        </div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top">
+                        <h6 class="mb-0 text-muted">Total</h6>
+                        <div class="fw-bold fs-5 text-success">{{ "{:,.0f}".format(total_cost) }} EUR</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pending Storage Requests Section (only for clients) -->
+    {% if pending_storage_requests and g.user.role == 'client' %}
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card border-warning">
+                <div class="card-header bg-warning text-dark">
+                    <h5 class="mb-0">
+                        <i class="fas fa-clock me-2"></i>신규 보관 요청
+                        <span class="badge bg-dark ms-2">{{ pending_storage_requests|length }}건</span>
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>요청 ID</th>
+                                    <th>배터리 타입</th>
+                                    <th>제조업체</th>
+                                    <th>요청일</th>
+                                    <th>상태</th>
+                                    <th>작업</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for request in pending_storage_requests %}
+                                <tr>
+                                    <td>
+                                        <strong>{{ request.request_id }}</strong>
+                                    </td>
+                                    <td>
+                                        <span class="badge bg-info">{{ request.item_type }}</span>
+                                    </td>
+                                    <td>{{ request.manufacturer_name }}</td>
+                                    <td>{{ request.request_date.strftime('%Y-%m-%d') }}</td>
+                                    <td>
+                                        <span class="badge 
+                                            {% if request.status == '대기' %}bg-warning text-dark
+                                            {% elif request.status == '승인됨' %}bg-success
+                                            {% elif request.status == '배차 완료' %}bg-info
+                                            {% else %}bg-secondary{% endif %}">
+                                            {{ request.status }}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <button class="btn btn-outline-info btn-sm" 
+                                                onclick="showRequestDetails({{ request.id }})" 
+                                                title="상세 보기">
+                                            <i class="fas fa-eye"></i>
+                                        </button>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- 구분선 추가 -->
+    <hr class="my-4" style="border-top: 2px solid #dee2e6;">
+
+    <div class="row">
+        <div class="col-12">
+            <!-- Header with Compact Filters -->
+            <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3">
+                <div>
+                    <h1 class="h3 mb-0">
+                        <i class="fas fa-{% if current_category == 'product' %}battery-three-quarters{% else %}trash{% endif %} me-2"></i>
+                        {% if current_category == 'product' %}제품 보관 현황{% else %}폐기물 보관 현황{% endif %}
+                    </h1>
+                </div>
+
+                <!-- Compact Filter Controls -->
+                <div class="d-flex gap-2 align-items-center flex-wrap">
+                    <select class="form-select form-select-sm" id="manufacturerFilter" onchange="filterBatteries()" style="width: 120px;">
+                        <option value="">제조 업체</option>
+                        {% for manufacturer in manufacturers %}
+                        <option value="{{ manufacturer }}">{{ manufacturer }}</option>
+                        {% endfor %}
+                    </select>
+                    <select class="form-select form-select-sm" id="typeFilter" onchange="filterBatteries()" style="width: 120px;">
+                        <option value="">타입</option>
+                        {% for battery_type in battery_types %}
+                        <option value="{{ battery_type }}">{{ battery_type }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="btn-group">
+                    {% if g.user.role in ['admin', 'staff'] %}
+                    <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addBatteryModal">
+                        <i class="fas fa-plus me-1"></i>추가
+                    </button>
+                    {% elif g.user.role == 'client' %}
+                    <button type="button" class="btn btn-success" data-bs-toggle="modal" data-bs-target="#storageRequestModal">
+                        <i class="fas fa-warehouse me-1"></i>신규 보관 요청
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Batteries Table -->
+            <div class="card">
+                <div class="card-body">
+                    {% if batteries %}
+                    <div class="table-responsive">
+                        <table class="table table-hover" id="batteriesTable">
+                            <thead>
+                                <tr>
+                                    <th style="display: none;">배터리 ID</th>
+                                    <th>타입</th>
+                                    <th>제조업체</th>
+                                    <th>소유</th>
+                                    <th>수량</th>
+                                    <th>상태</th>
+                                    <th style="display: none;">EWC Code</th>
+                                    <th>입고일</th>
+                                    <th>출고일</th>
+                                    <th>보관기간</th>
+                                    <th>보관비</th>
+                                    <th>SK Net (kg)</th>
+                                    <th>MEH Net (kg)</th>
+                                    <th>무게 차이</th>
+                                    <th>SZ-Note</th>
+                                    {% if g.user.role in ['admin', 'staff'] %}
+                                    <th>작업</th>
+                                    {% endif %}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% if g.user.role == 'client' and storage_requests %}
+                                <!-- Storage Requests in processing (show first) -->
+                                {% for request in storage_requests %}
+                                <tr class="table-warning" data-request-id="{{ request.id }}" style="cursor: pointer;" onclick="showStorageRequestLog({{ request.id }})">
+                                    <td style="display: none;">{{ request.request_id }}</td>
+                                    <td>
+                                        <span class="badge bg-secondary">
+                                            {{ request.item_type }}
+                                        </span>
+                                    </td>
+                                    <td>{{ request.manufacturer_name }}</td>
+                                    <td>{{ g.user.company_name }}</td>
+                                    <td>{{ request.requested_truck_count or 1 }} 대</td>
+                                    <td>
+                                        <span class="badge 
+                                            {% if request.status == '대기' %}bg-warning
+                                            {% elif request.status == '승인됨' %}bg-primary
+                                            {% elif request.status == '배차 완료' %}bg-info
+                                            {% else %}bg-secondary{% endif %}">
+                                            {{ request.status }}
+                                        </span>
+                                    </td>
+                                    <td>{{ request.preferred_date.strftime('%Y-%m-%d') if request.preferred_date else '-' }}</td>
+                                    <td>-</td>
+                                    <td class="text-muted">처리중</td>
+                                    <td class="text-muted">-</td>
+                                    <td>-</td>
+                                    <td>-</td>
+                                    <td>-</td>
+                                    <td>{{ request.request_id }}</td>
+                                </tr>
+                                {% endfor %}
+                                {% endif %}
+
+
+
+                                {% for battery in batteries %}
+                                <tr data-battery-id="{{ battery.id }}" style="cursor: pointer;" onclick="event.stopPropagation(); openEditBatteryModal({{ battery.id }}, true)">
+                                    <td style="display: none;">{{ battery.battery_id }}</td>
+                                    <td>
+                                        <span class="badge 
+                                            {% if battery.battery_type == 'JellyRoll' %}bg-primary
+                                            {% elif battery.battery_type == 'Module' %}bg-info
+                                            {% elif battery.battery_type == 'Cell' %}bg-warning text-dark
+                                            {% else %}bg-secondary{% endif %}">
+                                            {{ battery.battery_type }}
+                                        </span>
+                                    </td>
+                                    <td>{{ battery.manufacturer }}</td>
+                                    <td>{{ battery.owner.company_name if battery.owner else 'CB Engineering' }}</td>
+                                    <td>{{ "{:,}".format(battery.quantity) }} PLT</td>
+                                    <td>
+                                        <span class="badge 
+                                            {% if battery.status == 'stored' %}bg-success
+                                            {% elif battery.status == 'shipped' %}bg-info
+                                            {% elif battery.status == 'pending_approval' %}bg-warning
+                                            {% elif battery.status == 'pending_dispatch' %}bg-primary
+                                            {% elif battery.status == 'in_transit' %}bg-secondary
+                                            {% elif battery.status == 'receiving' %}bg-dark
+                                            {% elif battery.status == 'pending_shipment' %}bg-warning
+                                            {% else %}bg-light{% endif %}">
+                                            {{ battery_statuses[battery.status] if battery.status in battery_statuses else battery.status }}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        {% if battery.status == 'stored' and battery.arrival_date %}
+                                            {{ battery.arrival_date.strftime('%Y-%m-%d') }}
+                                        {% else %}
+
+                                        {% endif %}
+                                    </td>
+                                    <td>{{ battery.departure_date.strftime('%Y-%m-%d') if battery.departure_date else '' }}</td>
+                                    <td class="storage-days">
+                                        {% if battery.status == 'stored' and battery.arrival_date %}
+                                            {{ "{:,}".format(battery.get_storage_days()) }}일
+                                        {% elif battery.status in ['pending_shipment', 'shipped'] and battery.arrival_date %}
+                                            {% set end_date = battery.departure_date if battery.departure_date else battery.updated_at.date() %}
+                                            {% set storage_days = (end_date - battery.arrival_date).days %}
+                                            {{ "{:,}".format(storage_days) }}일
+                                        {% else %}
+
+                                        {% endif %}
+                                    </td>
+                                    <td class="storage-cost">
+                                        {% if battery.status in ['stored', 'pending_shipment', 'shipped'] and battery.arrival_date %}
+                                            {{ "{:,.0f}".format(battery.get_storage_cost()) }}
+                                        {% else %}
+
+                                        {% endif %}
+                                    </td>
+                                    <td>{{ "{:,.1f}".format(battery.sk_net_weight) if battery.sk_net_weight else '-' }}</td>
+                                    <td>{{ "{:,.1f}".format(battery.meh_net_weight) if battery.meh_net_weight else '-' }}</td>
+                                    <td class="weight-diff" 
+                                        data-sk-net="{{ battery.sk_net_weight or 0 }}" 
+                                        data-meh-net="{{ battery.meh_net_weight or 0 }}">
+                                        {% if battery.sk_net_weight and battery.meh_net_weight %}
+                                        {% set diff = battery.meh_net_weight - battery.sk_net_weight %}
+                                        <span class="{% if diff < 0 %}text-danger{% elif diff > 0 %}text-success{% else %}text-info{% endif %}">
+                                            {{ "{:+.1f}".format(diff) }}kg
+                                        </span>
+                                        {% else %}-{% endif %}
+                                    </td>
+                                    <td>
+                                        {% if battery.status == 'stored' and battery.sz_note_number and battery.sz_note_number.strip() %}
+                                            {{ battery.sz_note_number }}
+                                        {% else %}
+
+                                        {% endif %}
+                                    </td>
+                                    {% if g.user.role in ['admin', 'staff'] %}
+                                    <td onclick="event.stopPropagation();">
+                                        <div class="d-flex gap-1">
+                                            <button class="btn btn-sm btn-outline-primary" onclick="openEditBatteryModal({{ battery.id }})" 
+                                                    title="수정">
+                                                <i class="fas fa-edit"></i>
+                                            </button>
+                                            {% if g.user.role == 'admin' %}
+                                            <button class="btn btn-sm btn-outline-danger" onclick="deleteBattery({{ battery.id }}, '{{ battery.battery_id }}', '{{ battery.battery_type }}', '{{ battery.manufacturer }}')" 
+                                                    title="삭제 (관리자만)">
+                                                <i class="fas fa-trash"></i>
+                                            </button>
+                                            {% endif %}
+                                            <button class="btn btn-sm btn-outline-info" onclick="showBatteryLog({{ battery.id }})" 
+                                                    title="로그 보기">
+                                                <i class="fas fa-history"></i>
+                                            </button>
+                                        </div>
+                                    </td>
+                                    {% endif %}
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <div class="text-center text-muted py-5">
+                        <i class="fas fa-battery-empty fa-3x mb-3"></i>
+                        <p>등록된 배터리가 없습니다.</p>
+                        {% if g.user.role in ['admin', 'staff'] %}
+                        <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addBatteryModal">
+                            <i class="fas fa-plus me-1"></i>배터리 추가
+                        </button>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% if g.user.role in ['admin', 'staff'] %}
+<!-- Add Battery Modal -->
+<div class="modal fade" id="addBatteryModal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="fas fa-plus me-2"></i>배터리 추가</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <form method="POST" action="{{ url_for('add_battery') }}" enctype="multipart/form-data">
+                <div class="modal-body">
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="form-label">배터리 타입 *</label>
+                                <select class="form-select" name="battery_type" id="batteryType" required onchange="updateBatteryIdPreview()">
+                                    <option value="">선택하세요</option>
+                                    {% for battery_type in battery_types %}
+                                    <option value="{{ battery_type }}">{{ battery_type }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="form-label">제조업체 *</label>
+                                <select class="form-select" name="manufacturer" id="manufacturer" required onchange="updateBatteryIdPreview()">
+                                    <option value="">선택하세요</option>
+                                    {% for manufacturer in manufacturers %}
+                                    <option value="{{ manufacturer }}">{{ manufacturer }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    {% if g.user.role in ['admin', 'staff'] %}
+                    <div class="mb-3">
+                        <label class="form-label">소유자 *</label>
+                        <select class="form-select" name="owner_id" id="ownerId" required onchange="updateBatteryIdPreview()">
+                            <option value="">선택하세요</option>
+                            <!-- This will be populated via AJAX or server-side -->
+                        </select>
+                    </div>
+                    {% endif %}
+
+                    <div class="mb-3">
+                        <label class="form-label">배터리 ID (자동 생성)</label>
+                        <input type="text" class="form-control" id="batteryIdPreview" readonly placeholder="배터리 타입, 제조업체, 소유자를 선택하면 자동 생성됩니다">
+                        <div class="form-text">ID는 선택한 정보를 바탕으로 자동 생성됩니다.</div>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="form-label">수량 (PLT) *</label>
+                                <input type="number" class="form-control" name="quantity" min="1" required>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="form-label">입고일</label>
+                                <input type="date" class="form-control" name="arrival_date">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="form-label">SK 총중량 (kg)</label>
+                                <input type="number" class="form-control" name="sk_gross_weight" id="skGrossWeight" step="0.1" onchange="calculateAddWeightDifference()">
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="form-label">SK 순중량 (kg)</label>
+                                <input type="number" class="form-control" name="sk_net_weight" id="skNetWeight" step="0.1" onchange="calculateAddWeightDifference()">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="form-label">MEH 총중량 (kg)</label>
+                                <input type="number" class="form-control" name="meh_gross_weight" id="mehGrossWeight" step="0.1" onchange="calculateAddWeightDifference()">
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label class="form-label">MEH 순중량 (kg)</label>
+                                <input type="number" class="form-control" name="meh_net_weight" id="mehNetWeight" step="0.1" onchange="calculateAddWeightDifference()">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Weight Difference Display for Add Modal -->
+                    <div class="row">
+                        <div class="col-md-12">
+                            <div class="alert alert-info" id="addWeightDifferenceAlert" style="display: none;">
+                                <strong>순중량 차이:</strong> <span id="addWeightDifferenceValue">-</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">SZ-Note 번호</label>
+                        <input type="text" class="form-control" name="sz_note_number" placeholder="예: SK001234">
+                        <div class="form-text">폐기물 관리 번호 (영문자+숫자)</div>
+                    </div>
+
+                    {% if g.user.role in ['admin', 'staff'] %}
+                    <div class="mb-3">
+                        <label class="form-label">스캔본 파일 (PDF)</label>
+                        <input type="file" class="form-control" name="scan_document" accept=".pdf">
+                        <div class="form-text">PDF 파일을 선택하여 업로드하세요. (선택사항)</div>
+                    </div>
+                    {% endif %}
+
+                    <div class="mb-3">
+                        <label class="form-label">비고</label>
+                        <textarea class="form-control" name="notes" rows="3"></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">취소</button>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-save me-1"></i>추가
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<!-- Storage Request Modal for Clients -->
+{% if g.user.role == 'client' %}
+{% include 'modals/storage_request_modal.html' %}
+{% endif %}
+
+<!-- Include Request Details Modal -->
+{% include 'modals/request_details_modal.html' %}
+
+<!-- Include Battery Log Modal -->
+{% include 'modals/battery_log_modal.html' %}
+
+<!-- Include Edit Battery Modal -->
+{% include 'modals/edit_battery_modal.html' %}
+
+<!-- Include Battery Info Modal (Read-Only) -->
+{% include 'modals/battery_info_modal.html' %}
+
+<script>
+// Calculate storage days and weight discrepancies
+document.addEventListener('DOMContentLoaded', function() {
+    console.log('DOM Content Loaded - setting up filters');
+    calculateStorageDaysAndDiscrepancies();
+    setupFilters();
+    
+    // Test filter elements
+    const manufacturerFilter = document.getElementById('manufacturerFilter');
+    const typeFilter = document.getElementById('typeFilter');
+    console.log('Filter elements found:', {
+        manufacturer: !!manufacturerFilter,
+        type: !!typeFilter
+    });
+});
+
+function calculateStorageDaysAndDiscrepancies() {
+    let weightDiscrepancyCount = 0;
+    const today = new Date();
+
+    document.querySelectorAll('tr[data-battery-id]').forEach(row => {
+        // Calculate storage days for batteries with arrival date but no departure
+        const batteryId = row.dataset.batteryId;
+        const storageDaysSpan = document.getElementById(`storage-days-${batteryId}`);
+        const arrivalDateStr = row.querySelector('td:nth-child(7)').textContent; // 입고일 column
+        const departureText = row.querySelector('td:nth-child(8)').textContent; // 출고일 column
+
+        if (storageDaysSpan && arrivalDateStr !== '-' && departureText === '-') {
+            const arrival = new Date(arrivalDateStr);
+            const diffTime = today - arrival;
+            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+            if (storageDaysSpan) storageDaysSpan.textContent = diffDays + '일';
+        }
+
+        // Check weight discrepancy
+        const weightDiffCell = row.querySelector('.weight-diff');
+        const skNet = parseFloat(weightDiffCell.dataset.skNet);
+        const mehNet = parseFloat(weightDiffCell.dataset.mehNet);
+
+        if (skNet && mehNet) {
+            const diff = mehNet - skNet;
+            if (diff < 0) {
+                weightDiscrepancyCount++;
+            }
+        }
+    });
+
+    const weightDiscrepancyElement = document.getElementById('weightDiscrepancyCount');
+    if (weightDiscrepancyElement) weightDiscrepancyElement.textContent = weightDiscrepancyCount;
+}
+
+function setupFilters() {
+    const manufacturerFilter = document.getElementById('manufacturerFilter');
+    const typeFilter = document.getElementById('typeFilter');
+
+    if (manufacturerFilter) {
+        manufacturerFilter.addEventListener('change', filterBatteries);
+        console.log('Manufacturer filter listener added');
+    } else {
+        console.log('Manufacturer filter element not found');
+    }
+
+    if (typeFilter) {
+        typeFilter.addEventListener('change', filterBatteries);
+        console.log('Type filter listener added');
+    } else {
+        console.log('Type filter element not found');
+    }
+}
+
+function filterBatteries() {
+    const manufacturerFilter = document.getElementById('manufacturerFilter').value.toLowerCase();
+    const typeFilter = document.getElementById('typeFilter').value.toLowerCase();
+
+    console.log('Filtering with:', {
+        manufacturer: manufacturerFilter,
+        type: typeFilter
+    });
+
+    document.querySelectorAll('#batteriesTable tbody tr').forEach((row, index) => {
+        // Skip storage request rows (they have class 'table-warning')
+        if (row.classList.contains('table-warning')) {
+            return;
+        }
+
+        try {
+            // Get manufacturer from column 2 (0-indexed)
+            const manufacturerCell = row.cells[2];
+            const manufacturer = manufacturerCell ? manufacturerCell.textContent.trim().toLowerCase() : '';
+            
+            // Get battery type from column 1 - look inside badge
+            const typeCell = row.cells[1];
+            const typeBadge = typeCell ? typeCell.querySelector('.badge') : null;
+            const type = typeBadge ? typeBadge.textContent.trim().toLowerCase() : '';
+
+            console.log(`Row ${index}: manufacturer="${manufacturer}", type="${type}"`);
+
+            const manufacturerMatch = !manufacturerFilter || manufacturer.includes(manufacturerFilter);
+            const typeMatch = !typeFilter || type.includes(typeFilter);
+
+            const shouldShow = manufacturerMatch && typeMatch;
+            row.style.display = shouldShow ? '' : 'none';
+
+            console.log(`Row ${index} display: ${shouldShow ? 'show' : 'hide'}`);
+
+        } catch (error) {
+            console.error('Error filtering row:', index, error);
+            // Show row if there's an error to avoid hiding incorrectly
+            row.style.display = '';
+        }
+    });
+}
+
+function clearFilters() {
+    const manufacturerFilter = document.getElementById('manufacturerFilter');
+    const typeFilter = document.getElementById('typeFilter');
+    
+    if (manufacturerFilter) manufacturerFilter.value = '';
+    if (typeFilter) typeFilter.value = '';
+    
+    filterBatteries();
+}
+
+function applyOwnerFilter() {
+    const ownerFilter = document.getElementById('ownerFilter');
+    if (!ownerFilter) return;
+    
+    const selectedOwner = ownerFilter.value;
+    const currentCategory = '{{ current_category }}';
+    
+    // Reload page with owner filter parameter
+    let url = `/batteries?category=${currentCategory}`;
+    if (selectedOwner) {
+        url += `&owner=${selectedOwner}`;
+    }
+    window.location.href = url;
+}
+
+function updateBatteryIdPreview() {
+    const batteryType = document.getElementById('batteryType').value;
+    const manufacturer = document.getElementById('manufacturer').value;
+    const ownerSelect = document.getElementById('ownerId');
+
+    if (batteryType && manufacturer) {
+        let ownerCompany = 'COMPANY';
+        if (ownerSelect) {
+            const selectedOption = ownerSelect.options[ownerSelect.selectedIndex];
+            ownerCompany = selectedOption.text || 'COMPANY';
+        } else {
+            // For client users, use their company name
+            ownerCompany = '{{ g.user.company_name }}';
+        }
+
+        // Generate preview ID
+        const typeCode = {
+            'JellyRoll': 'JR',
+            'Module': 'MD',
+            'Cell': 'CL'
+        }[batteryType] || batteryType.substring(0, 2).toUpperCase();
+
+        const manufacturerCode = manufacturer.replace(/\s+/g, '').substring(0, 4).toUpperCase();
+        const ownerCode = ownerCompany.replace(/\s+/g, '').substring(0, 4).toUpperCase();
+
+        document.getElementById('batteryIdPreview').value = `${typeCode}-${manufacturerCode}-${ownerCode}-XXXX`;
+    }
+}
+
+function openEditBatteryModal(batteryId) {
+    console.log('Main editBattery called with ID:', batteryId);
+    currentBatteryId = batteryId;  // Set for PDF operations
+
+    // Fetch battery data and populate edit modal
+    fetch(`/api/batteries/${batteryId}`)
+        .then(response => {
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+            }
+            return response.json();
+        })
+        .then(battery => {
+            // Safely set form values with null checks
+            const setFieldValue = (id, value) => {
+                const element = document.getElementById(id);
+                if (element) {
+                    element.value = value || '';
+                } else {
+                    console.warn(`Element with ID '${id}' not found`);
+                }
+            };
+
+            setFieldValue('editBatteryId', battery.id); // Use numeric ID for hidden field
+            setFieldValue('editBatteryType', battery.battery_type);
+            setFieldValue('editManufacturer', battery.manufacturer);
+            
+            // Set owner - dropdown for admin/staff, readonly for client
+            const editOwnerId = document.getElementById('editOwnerId');
+            const editOwner = document.getElementById('editOwner');
+            if (editOwnerId) {
+                const ownerValue = battery.owner_id !== null && battery.owner_id !== undefined ? String(battery.owner_id) : '0';
+                editOwnerId.value = ownerValue;
+            }
+            if (editOwner) {
+                editOwner.value = battery.owner_name || 'CB Engineering';
+            }
+            
+            setFieldValue('editQuantity', battery.quantity);
+            setFieldValue('editStatus', battery.status);
+            setFieldValue('editItemCategory', battery.item_category);
+            setFieldValue('editEwcCode', battery.ewc_code);
+            setFieldValue('editArrivalDate', battery.arrival_date);
+            setFieldValue('editDepartureDate', battery.departure_date);
+            setFieldValue('editSkGrossWeight', battery.sk_gross_weight);
+            setFieldValue('editSkNetWeight', battery.sk_net_weight);
+            setFieldValue('editMehGrossWeight', battery.meh_gross_weight);
+            setFieldValue('editMehNetWeight', battery.meh_net_weight);
+            setFieldValue('editSzNote', battery.sz_note_number);
+            setFieldValue('editNotes', battery.notes);
+
+            // Format weight inputs with commas
+            formatWeightInputs();
+
+            // Calculate and show weight difference
+            setTimeout(() => calculateWeightDifference(), 100);
+
+            // Show cost information if battery has arrival date
+            const costCard = document.getElementById('costInfoCard');
+            if (costCard) {
+                if (battery.arrival_date) {
+                    costCard.style.display = 'block';
+                    updateCostDisplay(battery);
+                } else {
+                    costCard.style.display = 'none';
+                }
+            }
+
+            // Handle PDF viewer
+            const pdfViewerSection = document.getElementById('pdfViewerSection');
+            const noPdfSection = document.getElementById('noPdfSection');
+            const pdfFileName = document.getElementById('pdfFileName');
+
+            if (battery.sz_note_pdf_url) {
+                currentBatteryPdfUrl = battery.sz_note_pdf_url;
+                if (pdfViewerSection) pdfViewerSection.style.display = 'block';
+                if (noPdfSection) noPdfSection.style.display = 'none';
+                const pdfFileName = modal.querySelector('.pdf-filename');
+                if (pdfFileName) pdfFileName.textContent = battery.sz_note_pdf_filename || 'SZ-Note.pdf';
+            } else {
+                currentBatteryPdfUrl = null;
+                if (pdfViewerSection) pdfViewerSection.style.display = 'none';
+                if (noPdfSection) noPdfSection.style.display = 'block';
+            }
+
+            // Set form action
+            const form = document.getElementById('editBatteryForm');
+            if (form) {
+                form.action = `/batteries/${batteryId}`;
+            }
+
+            // Show modal first
+            const modalElement = document.getElementById('editBatteryModal');
+            if (modalElement) {
+                const modal = new bootstrap.Modal(modalElement);
+
+                // Wait for modal to be fully shown before loading documents
+                modalElement.addEventListener('shown.bs.modal', function handleModalShown() {
+                    // Remove aria-hidden when modal is shown
+                    modalElement.removeAttribute('aria-hidden');
+
+                    // Load receipt documents after modal is fully visible
+                    console.log('Modal fully shown, loading receipt documents...');
+                    if (typeof loadReceiptDocuments === 'function') {
+                        console.log('loadReceiptDocuments function found, calling with ID:', battery.id);
+                        loadReceiptDocuments(battery.id);
+                    } else {
+                        console.log('loadReceiptDocuments function not found');
+                    }
+
+                    // Remove this specific event listener to prevent memory leaks
+                    modalElement.removeEventListener('shown.bs.modal', handleModalShown);
+                });
+
+                // Add aria-hidden back when modal is hidden
+                modalElement.addEventListener('hidden.bs.modal', function handleModalHidden() {
+                    modalElement.setAttribute('aria-hidden', 'true');
+                    // Remove this specific event listener to prevent memory leaks
+                    modalElement.removeEventListener('hidden.bs.modal', handleModalHidden);
+                });
+
+                modal.show();
+            } else {
+                console.error('Edit battery modal element not found');
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            alert('배터리 정보를 불러오는 중 오류가 발생했습니다.');
+        });
+}
+
+function updateCostDisplay(battery) {
+    const quantity = parseInt(battery.quantity) || 0;
+    let storageCost = 0;
+    let storageDays = 0;
+
+    if (battery.arrival_date) {
+        const arrivalDate = new Date(battery.arrival_date);
+        const departureDate = battery.departure_date ? new Date(battery.departure_date) : new Date();
+        storageDays = Math.max(0, Math.floor((departureDate - arrivalDate) / (1000 * 60 * 60 * 24)));
+        storageCost = quantity * storageDays * 1.0;
+    }
+
+    const unloadingCost = quantity * 4.0;
+    // Loading cost is 0 unless shipped/departed
+    const loadingCost = (battery.status === 'shipped' || battery.status === 'departed') ? quantity * 4.0 : 0.0;
+    const totalCost = storageCost + unloadingCost + loadingCost;
+
+    // Update display with actual values
+    const safeSetText = (id, text) => {
+        const element = document.getElementById(id);
+        if (element) {
+            element.textContent = text;
+        } else {
+            console.warn(`Element with id '${id}' not found`);
+        }
+    };
+
+    safeSetText('storageCostDisplay', storageCost.toFixed(0) + ' EUR');
+    safeSetText('unloadingCostDisplay', unloadingCost.toFixed(0) + ' EUR');
+    safeSetText('loadingCostDisplay', loadingCost.toFixed(0) + ' EUR');
+    safeSetText('totalCostDisplay', totalCost.toFixed(0) + ' EUR');
+
+    // Update formulas with actual data
+    safeSetText('storageFormula', `${quantity} PLT × ${storageDays}일 × 1EUR`);
+    safeSetText('unloadingFormula', `${quantity} PLT × 4EUR`);
+    safeSetText('loadingFormula', loadingCost > 0 ? `${quantity} PLT × 4EUR` : '출고 완료 후 계산');
+    safeSetText('totalFormula', `${storageCost.toFixed(0)} + ${unloadingCost.toFixed(0)} + ${loadingCost.toFixed(0)} = ${totalCost.toFixed(0)} EUR`);
+}
+
+function formatWeightInputs() {
+    const weightInputs = ['editSkGrossWeight', 'editSkNetWeight', 'editMehGrossWeight', 'editMehNetWeight'];
+    weightInputs.forEach(id => {
+        const element = document.getElementById(id);
+        if (element && element.value) {
+            const value = parseFloat(element.value);
+            if (!isNaN(value)) {
+                // Display formatted value in a separate span
+                const formattedSpan = document.getElementById(id + 'Formatted');
+                if (formattedSpan) {
+                    formattedSpan.textContent = value.toLocaleString() + ' kg';
+                }
+            }
+        }
+    });
+}
+
+function calculateWeightDifference() {
+    const skNetEl = document.getElementById('editSkNetWeight');
+    const mehNetEl = document.getElementById('editMehNetWeight');
+
+    if (!skNetEl || !mehNetEl) return; // Safety check for element existence
+
+    const skNet = parseFloat(skNetEl.value) || 0;
+    const mehNet = parseFloat(mehNetEl.value) || 0;
+
+    const alert = document.getElementById('weightDifferenceAlert');
+    const valueSpan = document.getElementById('weightDifferenceValue');
+    const formulaSpan = document.getElementById('weightDifferenceFormula');
+
+    if (skNet > 0 && mehNet > 0) {
+        const difference = mehNet - skNet;
+
+        if (valueSpan) {
+            valueSpan.textContent = `${difference.toFixed(1)}kg`;
+            if (difference < 0) {
+                valueSpan.className = 'text-danger fw-bold';
+            } else if (difference > 0) {
+                valueSpan.className = 'text-success fw-bold';
+            } else {
+                valueSpan.className = 'text-info fw-bold';
+            }
+        }
+
+        if (formulaSpan) {
+            formulaSpan.textContent = `${mehNet}kg - ${skNet}kg = ${difference.toFixed(1)}kg`;
+        }
+
+        if (alert) {
+            alert.style.display = 'block';
+        }
+    } else {
+        if (alert) {
+            alert.style.display = 'none';
+        }
+    }
+}
+
+function viewPDF() {
+    // Open PDF in new window/tab using the battery ID route
+    if (currentBatteryId) {
+        window.open(`/api/view-sz-note-pdf/${currentBatteryId}`, '_blank');
+    } else {
+        alert('PDF 파일을 찾을 수 없습니다.');
+    }
+}
+
+function downloadPDF() {
+    // Download PDF file
+    if (currentBatteryId) {
+        const link = document.createElement('a');
+        link.href = `/api/view-sz-note-pdf/${currentBatteryId}`;
+        link.download = document.getElementById('pdfFileName').textContent || 'sz_note.pdf';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    } else {
+        alert('PDF 파일을 찾을 수 없습니다.');
+    }
+}
+
+function uploadPDF() {
+    const fileInput = document.getElementById('pdfUpload');
+    const file = fileInput.files[0];
+
+    if (!file) return;
+
+    if (file.type !== 'application/pdf') {
+        alert('PDF 파일만 업로드 가능합니다.');
+        return;
+    }
+
+    const formData = new FormData();
+    formData.append('pdf', file);
+    formData.append('battery_id', currentBatteryId);
+
+    fetch('/api/upload-sz-note-pdf', {
+        method: 'POST',
+        body: formData
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            // Update PDF section
+            document.getElementById('noPdfSection').style.display = 'none';
+            document.getElementById('pdfViewerSection').style.display = 'block';
+            document.getElementById('pdfFileName').textContent = file.name;
+            currentBatteryPdfUrl = data.pdf_url;
+            alert('PDF가 성공적으로 업로드되었습니다.');
+        } else {
+            alert('PDF 업로드에 실패했습니다: ' + data.error);
+        }
+    })
+    .catch(error => {
+        console.error('Error:', error);
+        alert('PDF 업로드 중 오류가 발생했습니다.');
+    });
+}
+
+function deletePDF() {
+    if (!currentBatteryId) return;
+
+    if (!confirm('PDF 파일을 삭제하시겠습니까?')) return;
+
+    fetch(`/api/delete-sz-note-pdf/${currentBatteryId}`, {
+        method: 'DELETE'
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            // Update PDF section
+            document.getElementById('pdfViewerSection').style.display = 'none';
+            document.getElementById('noPdfSection').style.display = 'block';
+            currentBatteryPdfUrl = null;
+            alert('PDF가 성공적으로 삭제되었습니다.');
+        } else {
+            alert('PDF 삭제에 실패했습니다: ' + data.error);
+        }
+    })
+    .catch(error => {
+        console.error('Error:', error);
+        alert('PDF 삭제 중 오류가 발생했습니다.');
+    });
+}
+
+function calculateAddWeightDifference() {
+    const skNetEl = document.getElementById('skNetWeight');
+    const mehNetEl = document.getElementById('mehNetWeight');
+
+    if (!skNetEl || !mehNetEl) return; // Safety check for element existence
+
+    const skNet = parseFloat(skNetEl.value) || 0;
+    const mehNet = parseFloat(mehNetEl.value) || 0;
+
+    if (skNet > 0 && mehNet > 0) {
+        const difference = mehNet - skNet;
+        const alert = document.getElementById('addWeightDifferenceAlert');
+        const valueSpan = document.getElementById('addWeightDifferenceValue');
+
+        if (valueSpan) {
+            valueSpan.textContent = `${difference.toFixed(1)}kg`;
+            if (difference < 0) {
+                valueSpan.className = 'text-danger fw-bold';
+            } else {
+                valueSpan.className = 'text-success fw-bold';
+            }
+        }
+
+        if (alert) {
+            alert.style.display = 'block';
+        }
+    } else {
+        const alert = document.getElementById('addWeightDifferenceAlert');
+        if (alert) {
+            alert.style.display = 'none';
+        }
+    }
+}
+
+// Battery log modal is handled in battery_log_modal.html
+
+// Battery edit form submission is handled in the modal file
+
+// Show request details
+function showRequestDetails(requestId) {
+    fetch(`/api/storage-request/${requestId}`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                alert('요청 정보를 불러올 수 없습니다: ' + data.error);
+                return;
+            }
+
+            // Populate modal with request data
+            document.getElementById('modalRequestId').textContent = data.request_id;
+            document.getElementById('modalRequesterCompany').textContent = data.requester_company || data.requester_name;
+            document.getElementById('modalItemCategory').textContent = data.item_category;
+            document.getElementById('modalItemType').textContent = data.item_type;
+            document.getElementById('modalManufacturerName').textContent = data.manufacturer_name;
+            document.getElementById('modalQuantityPallets').textContent = data.quantity_pallets || '-';
+            document.getElementById('modalRequestedTruckCount').textContent = data.requested_truck_count || '-';
+            document.getElementById('modalRequestDate').textContent = data.request_date.split('T')[0];
+            document.getElementById('modalStatus').textContent = data.status;
+            document.getElementById('modalSpecialHandlingNotes').textContent = data.special_handling_notes || '없음';
+            document.getElementById('modalNotes').textContent = data.notes || '없음';
+
+            // Handle dispatch information if available
+            const dispatchInfo = document.getElementById('modalDispatchInfo');
+            if (data.dispatch_id) {
+                dispatchInfo.style.display = 'block';
+                document.getElementById('modalDispatchId').textContent = data.dispatch_id;
+                document.getElementById('modalTruckNumber').textContent = data.truck_number || '-';
+                document.getElementById('modalDriverName').textContent = data.driver_name || '-';
+                document.getElementById('modalDispatchDate').textContent = data.dispatch_date || '-';
+                document.getElementById('modalEstimatedArrivalTime').textContent = data.estimated_arrival_time ? 
+                    new Date(data.estimated_arrival_time).toLocaleString('ko-KR') : '-';
+                document.getElementById('modalVehicleType').textContent = data.vehicle_type || '-';
+                document.getElementById('modalDispatchNotes').textContent = data.dispatch_notes || '없음';
+            } else {
+                dispatchInfo.style.display = 'none';
+            }
+
+            // Show modal
+            const modal = new bootstrap.Modal(document.getElementById('requestDetailsModal'));
+            modal.show();
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            alert('요청 정보를 불러오는 중 오류가 발생했습니다.');
+        });
+}
+
+// Load client options for admin/staff
+document.addEventListener('DOMContentLoaded', function() {
+    const ownerSelect = document.getElementById('ownerId');
+    if (ownerSelect) {
+        fetch('/api/clients')
+            .then(response => response.json())
+            .then(clients => {
+                clients.forEach(client => {
+                    const option = document.createElement('option');
+                    option.value = client.id;
+                    option.textContent = client.company_name;
+                    ownerSelect.appendChild(option);
+                });
+            });
+    }
+});
+
+// QR code generation function
+    function generateQR(batteryId) {
+        const qrModal = new bootstrap.Modal(document.getElementById('qrModal'));
+
+        fetch(`/api/batteries/${batteryId}`)
+            .then(response => response.json())
+            .then(battery => {
+                document.getElementById('qrBatteryInfo').innerHTML = `
+                    <strong>배터리 ID:</strong> ${battery.battery_id}<br>
+                    <strong>타입:</strong> ${battery.battery_type}<br>
+                    <strong>제조업체:</strong> ${battery.manufacturer}
+                `;
+
+                // Generate QR code
+                document.getElementById('qrcode').innerHTML = '';
+                QRCode.toCanvas(document.getElementById('qrcode'), battery.battery_id, {
+                    width: 200,
+                    margin: 2
+                });
+
+                qrModal.show();
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('QR 코드 생성 중 오류가 발생했습니다.');
+            });
+    }
+
+    // Battery deletion function
+    function deleteBattery(batteryId, batteryCode, batteryType, manufacturer) {
+        const batteryInfo = `${batteryCode} (${batteryType}, ${manufacturer})`;
+
+        console.log('deleteBattery called with:', { batteryId, batteryCode, batteryType, manufacturer });
+
+        if (!confirm(`정말로 배터리 "${batteryCode}"를 삭제하시겠습니까?\n\n이 작업은 되돌릴 수 없습니다.`)) {
+            return;
+        }
+
+        // Get deletion reason
+        const reason = prompt(`삭제 사유를 입력해주세요:\n\n배터리: ${batteryInfo}`, '');
+        if (reason === null) {
+            return; // User cancelled
+        }
+
+        if (!reason.trim()) {
+            alert('삭제 사유는 필수입니다.');
+            return;
+        }
+
+        console.log('Sending DELETE request for battery:', batteryId);
+        console.log('Deletion reason:', reason);
+
+        fetch(`/api/batteries/${batteryId}`, {
+            method: 'DELETE',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify({
+                reason: reason.trim()
+            })
+        })
+        .then(response => {
+            console.log('Delete response status:', response.status);
+            console.log('Delete response headers:', response.headers);
+
+            if (!response.ok) {
+                return response.json().then(errorData => {
+                    console.error('Server error response:', errorData);
+                    throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
+                });
+            }
+            return response.json();
+        })
+        .then(data => {
+            console.log('Delete response data:', data);
+            if (data.success) {
+                alert(data.message);
+                location.reload();
+            } else {
+                alert('삭제 실패: ' + (data.error || '알 수 없는 오류'));
+            }
+        })
+        .catch(error => {
+            console.error('삭제 요청 오류:', error);
+            alert('삭제 중 오류가 발생했습니다: ' + error.message);
+        });
+    }
+</script>
+{% endblock %}
